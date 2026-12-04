@@ -1,0 +1,45 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "gta-ootd"
+version = "0.1.0.dev0"
+description = "Match visible clothing against a local reference wardrobe"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy==2.5.5",
+    "pillow==13.0.0",
+    "pydantic>=2,<3",
+    "safetensors==0.8.0",
+    "scipy==1.18.1",
+    "timm==1.0.22",
+    "torch==2.15.0",
+    "torchvision==0.29.2",
+    "transformers==5.24.1",
+    "huggingface-hub>=1,<2",
+]
+
+[project.scripts]
+gta-ootd = "gta_ootd.cli:main"
+
+[tool.hatch.build.targets.wheel]
+sources = ["src"]
+only-include = [
+    "src/gta_ootd/__init__.py", "src/gta_ootd/builder.py", "src/gta_ootd/catalogue.py",
+    "src/gta_ootd/cli.py", "src/gta_ootd/gallery.py", "src/gta_ootd/matcher.py",
+    "src/gta_ootd/models.py", "src/gta_ootd/slots.py",
+]
+
+[tool.hatch.build.targets.wheel.force-include]
+"MODELS.md" = "gta_ootd/MODELS.md"
+
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "src/gta_ootd/__init__.py", "src/gta_ootd/builder.py", "src/gta_ootd/catalogue.py",
+    "src/gta_ootd/cli.py", "src/gta_ootd/gallery.py", "src/gta_ootd/matcher.py",
+    "src/gta_ootd/models.py", "src/gta_ootd/slots.py",
+    "examples/studio.py", "tests/test_matcher.py", "tests/test_catalogue.py",
+    "pyproject.toml", "README.md", "MODELS.md", "uv.lock",
+]

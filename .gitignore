@@ -1,0 +1,15 @@
+.venv/
+.work/
+dist/
+__pycache__/
+*.pyc
+*.sqlite
+*.sqlite-*
+*.npz
+*.safetensors
+*.jsonl
+*.png
+*.jpg
+*.jpeg
+*.webp
+.DS_Store

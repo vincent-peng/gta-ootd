@@ -62,14 +62,15 @@ For jackets, Pip first compares the whole garment against every eligible referen
 
 ## Use Pip in Codex or Claude Code
 
-Start in the Pip checkout after completing **Install and check**, including the model download. The installer needs Node.js 22.20 or newer. These commands create a fresh wardrobe project, link it to your existing model files and install the same skill for both clients from your engine's GitHub commit. [Shared skill](skills/gta-ootd/SKILL.md) · [Skills CLI](https://github.com/vercel-labs/skills/blob/v1.10.1/docs/commands.md)
+Start in the Pip checkout after completing **Install and check**, including the model download. The installer needs Node.js 22.20 or newer. Each run creates a new `pip-wardrobe-demo.*` directory beside the checkout, links the project to your model files and installs the same skill for both clients from your engine's GitHub commit. [Shared skill](skills/gta-ootd/SKILL.md) · [Skills CLI](https://github.com/vercel-labs/skills/blob/v1.10.1/docs/commands.md)
 
 ```sh
 PIP_ENGINE_DIR="$(pwd -P)"
 export PATH="$PIP_ENGINE_DIR/.venv/bin:$PATH"
 PIP_SKILL_COMMIT="$(git rev-parse HEAD)"
-git init -q ../pip-wardrobe-demo
-cd ../pip-wardrobe-demo
+PIP_PROJECT_DIR="$(mktemp -d ../pip-wardrobe-demo.XXXXXXXX)"
+cd "$PIP_PROJECT_DIR"
+git init -q
 printf '.work/\n' >> .git/info/exclude
 mkdir -p .work
 ln -s "$PIP_ENGINE_DIR/.work/models" .work/models

@@ -1,13 +1,17 @@
 """Regression checks for public crop, geometry and pool boundaries."""
+from contextlib import redirect_stderr, redirect_stdout
 from hashlib import sha256
+from io import StringIO
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 from PIL import Image
 
+from gta_ootd import cli
 from gta_ootd.matcher import (Detection, LABELS, digest, garment_boxes, jacket_front, load_gallery,
                               load_gallery_views, match_people, moda_pixels, rank_crop)
 
@@ -181,6 +185,68 @@ class PublicMatcherTests(unittest.TestCase):
                 load_gallery(path, "0" * 64)
             with self.assertRaises(ValueError):
                 load_gallery(path, digest(path))
+
+
+class ScanCommandTests(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.output = Path(folder.name) / "result"
+        self.report = self.output / "public-match.json"
+        self.release_id = "a" * 64
+        names = {"cafe4101": "Teal", "cafe4102": "Coral", "cafe4103": "Ochre", "cafe4104": "Fern"}
+        snapshot = ("b" * 64, Mock(items=names))
+        self.enterContext(patch.object(cli.gallery, "public_catalogue", return_value=snapshot))
+        self.enterContext(patch.object(cli.gallery, "public_pip_release", return_value=Mock(release_id=self.release_id)))
+
+    def scan(self, run, *options):
+        argv = ["gta-ootd", "scan", "wardrobe", "picture.png", str(self.output), *options]
+        with patch("sys.argv", argv), patch.object(cli.matcher, "run", run), redirect_stdout(StringIO()) as stdout:
+            cli.main()
+        return stdout.getvalue()
+
+    def test_scan_path_and_summary_publish_the_full_ranking(self):
+        order = ["cafe4104", "cafe4102", "cafe4101", "cafe4103"]
+        box = [0, 0, 1, 1]
+        jacket = [.2, .3, .7, .6]
+        person = {"box": box, "character": "", "regions": [{"box": jacket, "slot": "jacket", "kits": order[:3]}],
+                  "rankings": {"jacket-0": {"ordered_kits": order}}}
+        full = {"people": [person], "bundle": {"wardrobe_release": self.release_id}}
+
+        def run(args):
+            args.output.mkdir(parents=True, exist_ok=True)
+            (args.output / self.report.name).write_text(json.dumps(full))
+
+        self.assertEqual(self.scan(run), f"{self.report}\n")
+        self.assertEqual(json.loads(self.report.read_text()), full)
+
+        def overlapping_scan(args):
+            run(args)
+            self.report.write_text('{"people": []}')
+
+        summary = json.loads(self.scan(overlapping_scan, "--summary-json"))
+        self.assertEqual(summary, {
+            "schema_version": 1, "gallery": self.release_id, "people": [{"box": box, "regions": [{
+                "slot": "jacket", "box": jacket, "candidates": [
+                    {"id": "cafe4104", "name": "Fern"}, {"id": "cafe4102", "name": "Coral"},
+                    {"id": "cafe4101", "name": "Teal"}]}]}]})
+        self.assertEqual(json.loads(self.report.read_text()), full)
+
+    def test_blank_summary_and_failed_scan_preserve_last_successful_report(self):
+        def blank(args):
+            (args.output / self.report.name).write_text('{"people": []}')
+
+        self.assertEqual(json.loads(self.scan(blank, "--summary-json")),
+                         {"schema_version": 1, "gallery": self.release_id, "people": []})
+
+        def failed(args):
+            (args.output / self.report.name).write_text("partial")
+            raise ValueError("Scan failed")
+
+        with self.assertRaises(SystemExit) as error, redirect_stderr(StringIO()):
+            self.scan(failed, "--summary-json")
+        self.assertEqual(error.exception.code, 1)
+        self.assertEqual(self.report.read_text(), '{"people": []}')
 
 
 if __name__ == "__main__":

@@ -46,28 +46,67 @@ This command exercises the full detector with a blank image. Open `.work/result/
 uv run --locked gta-ootd scan .work/studio/wardrobe .work/studio/empty.png .work/result
 ```
 
-To scan your own outfit, set `wardrobe` to a built wardrobe containing the pictured jacket and `photo` to a screenshot you have permission to process. This prints the first jacket ID for each detected wearer. Compare it with the ID in your wardrobe.
+To scan your own outfit, set `wardrobe` to a built wardrobe containing the pictured jacket and `photo` to a screenshot you have permission to process. Add `--summary-json` to print the suggestions while saving the detailed report to disk.
 
 ```sh
 wardrobe=.work/my-wardrobe
 photo=.work/outfit.jpg
-uv run --locked gta-ootd scan "$wardrobe" "$photo" .work/result &&
-uv run --locked python - <<'PY'
-import json
-from pathlib import Path
-
-people = json.loads(Path(".work/result/public-match.json").read_text())["people"]
-if not people:
-    print("No wearer detected.")
-for number, person in enumerate(people, start=1):
-    jacket_ids = next((r["kits"] for r in person["regions"] if r["slot"] == "jacket"), [])
-    print(f"Wearer {number}", jacket_ids[0] if jacket_ids else "no jacket match")
-PY
+uv run --locked gta-ootd scan --summary-json "$wardrobe" "$photo" .work/result
 ```
 
-Each garment region has a box and up to three ranked IDs in `kits`. Box coordinates range from zero to one on the EXIF-oriented image. Small details, overlapping clothes and similar colours can yield a wrong suggestion. An absent item can still have a close neighbour. Let the player choose an item or leave it unresolved.
+The summary has `schema_version` 1, the wardrobe release digest in `gallery`, and a `people` list. Each wearer has a `box` and garment `regions`. For the first jacket suggestion, find a region with `slot` equal to `jacket` and read the first `id` in its `candidates`. Each candidate has an ID and a display name. A successful blank scan returns `"people": []`.
+
+The full report keeps up to three ranked IDs per region in `kits` and the detailed rankings for each wearer. Box coordinates range from zero to one on the EXIF-oriented image. Small details, overlapping clothes and similar colours can yield a wrong suggestion. An absent item can still have a close neighbour. Let the player choose an item or leave it unresolved.
 
 For jackets, Pip first compares the whole garment against every eligible reference. It also compares jacket fronts for up to 64 of the closest items. A close front match can enter the three suggestions, with the whole-jacket winner first. For a faint shirt detection, Pip checks whether the full wearer and a closer torso view agree on its location.
+
+## Use Pip in Codex or Claude Code
+
+Start in the Pip checkout after completing **Install and check**, including the model download. The installer needs Node.js 22.20 or newer. Each run creates a new `pip-wardrobe-demo.*` directory beside the checkout, links the project to your model files and installs the same skill for both clients from your engine's GitHub commit. [Shared skill](skills/gta-ootd/SKILL.md) · [Skills CLI](https://github.com/vercel-labs/skills/blob/v1.10.1/docs/commands.md)
+
+```sh
+PIP_ENGINE_DIR="$(pwd -P)"
+export PATH="$PIP_ENGINE_DIR/.venv/bin:$PATH"
+PIP_SKILL_COMMIT="$(git rev-parse HEAD)"
+PIP_PROJECT_DIR="$(mktemp -d ../pip-wardrobe-demo.XXXXXXXX)"
+cd "$PIP_PROJECT_DIR"
+git init -q
+printf '.work/\n' >> .git/info/exclude
+mkdir -p .work
+ln -s "$PIP_ENGINE_DIR/.work/models" .work/models
+npx --yes skills@1.10.1 add "vincent-peng/gta-ootd@$PIP_SKILL_COMMIT" \
+  --skill gta-ootd --agent claude-code codex --yes
+python "$PIP_ENGINE_DIR/examples/studio.py" .work/studio
+gta-ootd build .work/studio/wardrobe .work/studio/references
+```
+
+Run `codex` or `claude` in that directory from the same shell. In Codex, paste this prompt.
+
+```text
+Use the gta-ootd skill. Look up .work/studio/jacket-crop.png in the jacket slot of .work/studio/wardrobe.
+Then scan .work/studio/empty.png against the same wardrobe and save the report in .work/blank-scan.
+Give me the top jacket ID and name, and the number of wearers in the scan.
+```
+
+In Claude Code, paste this block as one message. The slash command loads the shared skill.
+
+````text
+/gta-ootd
+Run these two commands with the Bash tool from the wardrobe project. From the lookup JSON, report the top jacket ID and name. From the scan JSON, report the number of wearers.
+
+```sh
+gta-ootd lookup .work/studio/wardrobe jacket .work/studio/jacket-crop.png
+gta-ootd scan --summary-json .work/studio/wardrobe .work/studio/empty.png .work/blank-scan
+```
+````
+
+Expect `cafe4101`, **Teal Studio Jacket**, and zero wearers. The blank scan saves its full report in `.work/blank-scan/public-match.json`. For your own outfit, substitute your built wardrobe and screenshot paths.
+
+To repeat the skill install in a new clone of your wardrobe project, commit `skills-lock.json` and run this from the project root. On each machine, put the configured engine on `PATH` and make its model files available at `.work/models`.
+
+```sh
+npx --yes skills@1.10.1 install --frozen-lockfile --agent claude-code codex
+```
 
 ## Bring your own wardrobe
 
@@ -79,7 +118,7 @@ Build and check each new gallery before using it. The gallery records the digest
 
 ## Licences
 
-The MIT licence covers the Pip engine, CLI, tests, documentation and the complete `examples/studio.py` generator. Commercial use is permitted. Include the copyright and permission notice with copies or substantial portions of the software. [MIT licence](LICENSE)
+The MIT licence covers the Pip engine, CLI, shared skill, tests, documentation and the complete `examples/studio.py` generator. Commercial use is permitted. Include the copyright and permission notice with copies or substantial portions of the software. [MIT licence](LICENSE)
 
 Vincent Peng dedicates the original Teal, Coral and Ochre Studio Jacket designs, their three reference PNGs, `jacket-crop.png`, `empty.png`, and the `items` and `item_slots` rows for `cafe4101`, `cafe4102` and `cafe4103` to the public under CC0 1.0 Universal, to the extent of the rights he holds. You may copy these materials directly from the script or use its generated files. You may adapt them, display them, and build and share matching galleries with them, including commercially. Attribution is optional. [CC0 legal text](LICENSES/CC0-1.0.txt)
 

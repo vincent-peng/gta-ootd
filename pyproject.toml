@@ -43,6 +43,7 @@ only-include = [
     "src/gta_ootd/cli.py", "src/gta_ootd/gallery.py", "src/gta_ootd/matcher.py",
     "src/gta_ootd/models.py", "src/gta_ootd/slots.py",
     "examples/studio.py", "tests/test_matcher.py", "tests/test_catalogue.py",
+    "skills/gta-ootd/SKILL.md", "skills/gta-ootd/LICENSE",
     "pyproject.toml", "README.md", "MODELS.md", "uv.lock",
     "LICENSE", "LICENSES/CC0-1.0.txt",
 ]

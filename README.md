@@ -46,7 +46,26 @@ This command exercises the full detector with a blank image. Open `.work/result/
 uv run --locked gta-ootd scan .work/studio/wardrobe .work/studio/empty.png .work/result
 ```
 
-Substitute a local screenshot you have permission to process and a wardrobe that contains the pictured clothing. Each detected wearer has garment regions, boxes and ranked item IDs. Box coordinates range from zero to one on the EXIF-oriented image. Small details, overlapping clothes and similar colours can yield a wrong suggestion. An absent item can still have a close neighbour. Let the player choose an item or leave it unresolved.
+To scan your own outfit, set `wardrobe` to a built wardrobe containing the pictured jacket and `photo` to a screenshot you have permission to process. This prints the first jacket ID for each detected wearer. Compare it with the ID in your wardrobe.
+
+```sh
+wardrobe=.work/my-wardrobe
+photo=.work/outfit.jpg
+uv run --locked gta-ootd scan "$wardrobe" "$photo" .work/result &&
+uv run --locked python - <<'PY'
+import json
+from pathlib import Path
+
+people = json.loads(Path(".work/result/public-match.json").read_text())["people"]
+if not people:
+    print("No wearer detected.")
+for number, person in enumerate(people, start=1):
+    jacket_ids = next((r["kits"] for r in person["regions"] if r["slot"] == "jacket"), [])
+    print(f"Wearer {number}", jacket_ids[0] if jacket_ids else "no jacket match")
+PY
+```
+
+Each garment region has a box and up to three ranked IDs in `kits`. Box coordinates range from zero to one on the EXIF-oriented image. Small details, overlapping clothes and similar colours can yield a wrong suggestion. An absent item can still have a close neighbour. Let the player choose an item or leave it unresolved.
 
 For jackets, Pip first compares the whole garment against every eligible reference. It also compares jacket fronts for up to 64 of the closest items. A close front match can enter the three suggestions, with the whole-jacket winner first. For a faint shirt detection, Pip checks whether the full wearer and a closer torso view agree on its location.
 

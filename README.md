@@ -4,9 +4,11 @@
 
 ## Install and check
 
-Use Python 3.12 and uv. Run these commands from the root of your checkout. The file reader uses POSIX filesystem operations. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
+Use Python 3.12 and uv. The file reader uses POSIX filesystem operations. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```sh
+git clone https://github.com/vincent-peng/gta-ootd.git
+cd gta-ootd
 uv sync --locked --python 3.12
 uv run --locked python -m unittest discover -s tests
 ```

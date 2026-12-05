@@ -8,7 +8,8 @@ from unittest.mock import Mock
 import numpy as np
 from PIL import Image
 
-from gta_ootd.matcher import Detection, LABELS, digest, garment_boxes, load_gallery, match_people, moda_pixels
+from gta_ootd.matcher import (Detection, LABELS, digest, garment_boxes, jacket_front, load_gallery,
+                              load_gallery_views, match_people, moda_pixels, rank_crop)
 
 
 class PublicMatcherTests(unittest.TestCase):
@@ -82,14 +83,92 @@ class PublicMatcherTests(unittest.TestCase):
                     if terms.get("coat") == "coat":
                         return primary
                     if terms.get("t-shirt") == "shirt":
-                        self.assertEqual(threshold, .45)
+                        self.assertEqual(threshold, .40)
                         self.assertIsNone(terms["bare chest"])
-                        self.assertEqual(view.size, (40, 70))
-                        self.assertEqual(view.tobytes(), subject.crop((0, 0, 40, 70)).tobytes())
+                        if view is not subject:
+                            self.assertEqual(view.size, (40, 70))
+                            self.assertEqual(view.tobytes(), subject.crop((0, 0, 40, 70)).tobytes())
                         return [shirt]
                     return []
 
                 self.assertEqual(garment_boxes(subject, Mock(detect=detect), {"shirt", "coat"}), primary or [shirt])
+
+    def test_weak_shirt_needs_agreement_in_the_shared_field_of_view(self):
+        subject = Image.new("RGB", (48, 100))
+        upper = Detection("shirt", "tank top", .41, (3, 19, 43, 70))
+        full = Detection("shirt", "t-shirt", .43, (3, 19, 43, 99))
+        disjoint = Detection("shirt", "t-shirt", .44, (20, 0, 29, 10))
+        for proposals, expected in [([], []), ([disjoint], []),
+                                    ([full], [Detection("shirt", "t-shirt", .43, full.box, .41)])]:
+            with self.subTest(proposals=proposals):
+                def detect(view, terms, threshold):
+                    if terms.get("t-shirt") != "shirt":
+                        return []
+                    return proposals if view is subject else [upper]
+                self.assertEqual(garment_boxes(subject, Mock(detect=detect), {"shirt"}), expected)
+
+    def test_overlapping_shirt_and_one_piece_compete_on_wardrobe_evidence(self):
+        subject = Image.new("RGB", (40, 100), "teal")
+        box = (1, 21, 39, 99)
+
+        def detect(view, terms, threshold):
+            if terms.get("person") == "person":
+                return [Detection("person", "person", .94, (0, 0, 40, 100))]
+            if terms.get("jumpsuit") == "one-piece":
+                return [Detection("one-piece", "jumpsuit", .55, box)]
+            if terms.get("t-shirt") == "shirt":
+                return [Detection("shirt", "t-shirt", .42, (1, 21, 39, min(99, view.height)))]
+            return []
+
+        pools = {"shirt": np.array([0]), "one-piece": np.array([1])}
+        for vectors, winner in [([[1, 0], [0, 1]], "shirt"), ([[0, 1], [1, 0]], "one-piece"),
+                                ([[1, 0], [1, 0]], "one-piece")]:
+            with self.subTest(vectors=vectors):
+                gallery = (np.array(["top", "suit"]), np.array(vectors), pools)
+                wearer, = match_people(subject, Mock(detect=detect), gallery, lambda crops: np.tile([1, 0], (len(crops), 1)))
+                self.assertEqual([r["slot"] for r in wearer["regions"]], [winner])
+                self.assertEqual(list(wearer["rankings"]), [winner + "-0"])
+
+    def test_jacket_front_refines_only_whole_crop_shortlist(self):
+        crop = Image.new("RGB", (60, 60), "coral")
+        reference = Image.new("RGBA", (100, 80))
+        reference.paste(crop, (20, 10))
+        self.assertEqual(jacket_front(reference, reference=True).size, (20, 60))
+        self.assertEqual(jacket_front(Image.new("RGB", (2, 3)), reference=True).height, 3)
+        whole = np.linspace(.96, .31, 66)
+        detail = np.zeros(66)
+        detail[[5, 12, 65]] = [.92, .919, .99]
+        def vectors(cosines):
+            return np.column_stack((cosines, np.sqrt(1 - cosines**2))).astype(np.float32)
+        def encode(crops):
+            self.assertEqual([c.size for c in crops], [(40, 60)])
+            return np.array([[1, 0]])
+        query = np.array([1, 0])
+        order, scores = rank_crop(crop, query, vectors(whole), vectors(detail), encode)
+        self.assertEqual(order[:3].tolist(), [0, 5, 12])
+        self.assertEqual(order[-1], 65)
+        self.assertTrue(np.all(np.diff(scores[order]) <= 0))
+        original, _ = rank_crop(crop, query, vectors(whole), None, encode)
+        self.assertEqual(original.tolist(), list(range(66)))
+
+    def test_front_vector_rows_follow_only_eligible_jackets(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "gallery.npz"
+            vectors = np.eye(2, 768, dtype=np.float32)
+            allowed = np.zeros((2, len(LABELS)), dtype=bool)
+            allowed[0, list(LABELS).index("shirt")] = True
+            allowed[1, list(LABELS).index("jacket")] = True
+            arrays = dict(kits=["shirt", "jacket"], vectors=vectors, allowed=allowed, slot_names=list(LABELS))
+            np.savez(path, **arrays)
+            self.assertIsNone(load_gallery_views(path, digest(path))[1])
+            np.savez(path, **arrays, jacket_fronts=vectors[1:])
+            (_, _, pools), fronts = load_gallery_views(path, digest(path))
+            self.assertEqual(pools["jacket"].tolist(), [1])
+            np.testing.assert_array_equal(fronts, vectors[1:])
+            for invalid in (vectors, np.zeros_like(vectors[1:]), vectors[1:].astype(np.float64)):
+                np.savez(path, **arrays, jacket_fronts=invalid)
+                with self.assertRaises(ValueError):
+                    load_gallery_views(path, digest(path))
 
     def test_changed_gallery_and_invalid_pool_fail_before_inference(self):
         with TemporaryDirectory() as folder:

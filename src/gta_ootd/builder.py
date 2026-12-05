@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from .models import MODA_PREPROCESS, MODA_REPO, MODA_REVISION, MODA_WEIGHTS_SHA256
+from .matcher import jacket_front
 from .gallery import (MatchReview, PublicParser, parse_document, public_catalogue, public_directory,
                                   read_public_file, validate_public_gallery)
 from .slots import LABELS
@@ -40,17 +41,24 @@ def build_gallery(bundle, inputs, load_encoder):
 
     encode = load_encoder()
     batches = []
+    front_batches = []
     for start in range(0, len(kits), 16):
         images = []
-        for ref in review.references[start:start + 16]:
+        refs = review.references[start:start + 16]
+        for ref in refs:
             # Hash the exact bytes decoded, including when a source file is replaced mid-build.
             data = read_public_file(inputs, ref.file, ref.sha256)
             with Image.open(BytesIO(data)) as source:
                 images.append(ImageOps.exif_transpose(source).convert("RGBA"))
         batches.append(encode(images))
+        fronts = [jacket_front(image, reference=True) for image, ref in zip(images, refs, strict=True)
+                  if ref.kit in catalogue.pools["jacket"]]
+        if fronts:
+            front_batches.append(encode(fronts))
     gallery = BytesIO()
     allowed = [[kit in catalogue.pools[slot] for slot in LABELS] for kit in kits]
-    np.savez(gallery, kits=kits, vectors=np.concatenate(batches), allowed=allowed, slot_names=list(LABELS))
+    extra = {"jacket_fronts": np.concatenate(front_batches)} if front_batches else {}
+    np.savez(gallery, kits=kits, vectors=np.concatenate(batches), allowed=allowed, slot_names=list(LABELS), **extra)
     blob = gallery.getvalue()
     validate_public_gallery(blob, kits, catalogue)
     gallery_sha = sha256(blob).hexdigest()

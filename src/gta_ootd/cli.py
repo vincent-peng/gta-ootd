@@ -21,17 +21,18 @@ def fetch_models(folder):
 
 
 def lookup(args, release, catalogue):
-    import numpy as np
     from PIL import Image, ImageOps
 
-    kits, vectors, pools = matcher.load_gallery(release.gallery_path, release.gallery_sha256)
+    (kits, vectors, pools), fronts = matcher.load_gallery_views(release.gallery_path, release.gallery_sha256)
     pool = pools[args.slot]
     candidates = []
     if len(pool):
         encode, _ = matcher.load_moda(args.models)
         with Image.open(args.image) as image:
-            query, = encode([ImageOps.exif_transpose(image)])
-        for position in np.argsort(-(vectors[pool] @ query), kind="stable")[:3]:
+            crop = ImageOps.exif_transpose(image).convert("RGBA")
+        query, = encode([crop])
+        order, _ = matcher.rank_crop(crop, query, vectors[pool], fronts if args.slot == "jacket" else None, encode)
+        for position in order[:3]:
             kit = str(kits[pool[position]])
             candidates.append({"id": kit, "name": catalogue.items[kit]})
     print(json.dumps({"slot": args.slot, "candidates": candidates, "gallery": release.release_id}, indent=2))

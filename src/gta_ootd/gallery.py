@@ -164,12 +164,22 @@ def public_catalogue(path: Path | None):
     return review.catalogue_sha256, catalogue
 
 
+def validate_vectors(vectors, count):
+    import numpy as np
+
+    if (vectors.shape != (count, 768) or vectors.dtype != np.float32
+            or not np.isfinite(vectors).all()
+            or not np.allclose(np.linalg.norm(vectors, axis=1), 1, rtol=0, atol=1e-4)):
+        raise ValueError("Expected one normalized float32 MODA vector per gallery row.")
+
+
 def validate_public_gallery(data, kits, catalogue):
     import numpy as np
 
     try:
         with np.load(BytesIO(data), allow_pickle=False) as gallery:
-            if sorted(gallery.files) != ["allowed", "kits", "slot_names", "vectors"]:
+            members = ["allowed", "kits", "slot_names", "vectors"]
+            if sorted(gallery.files) not in (members, sorted([*members, "jacket_fronts"])):
                 raise ValueError("Invalid public gallery arrays.")
             ids, slots = gallery["kits"], gallery["slot_names"]
             if (ids.dtype.kind != "U" or ids.tolist() != kits
@@ -179,11 +189,9 @@ def validate_public_gallery(data, kits, catalogue):
             expected = [[kit in catalogue.pools[slot] for slot in LABELS] for kit in kits]
             if allowed.dtype != np.bool_ or not np.array_equal(allowed, expected):
                 raise ValueError("Public gallery slot masks differ from the reviewed catalogue.")
-            vectors = gallery["vectors"]
-            if (vectors.shape != (len(kits), 768) or vectors.dtype != np.float32
-                    or not np.isfinite(vectors).all()
-                    or not np.allclose(np.linalg.norm(vectors, axis=1), 1, rtol=0, atol=1e-4)):
-                raise ValueError("Public gallery requires one normalized float32 MODA vector per kit.")
+            validate_vectors(gallery["vectors"], len(kits))
+            if "jacket_fronts" in gallery.files:
+                validate_vectors(gallery["jacket_fronts"], sum(kit in catalogue.pools["jacket"] for kit in kits))
     except (BadZipFile, OSError, EOFError, TypeError) as error:
         raise ValueError("Invalid public gallery NPZ.") from error
 

@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
 
+from .gallery import validate_vectors
 from .models import (MODA_PREPROCESS, MODA_REPO, MODA_REVISION, MODA_WEIGHTS_SHA256,
                             PUBLIC_DETECTOR_REPO, PUBLIC_DETECTOR_REVISION, PUBLIC_DETECTOR_WEIGHTS_SHA256)
 from .slots import LABELS, box_overlap
@@ -44,11 +45,10 @@ PROMPTS = (
 )
 # An open jacket can frame another top. Keep the whole wearer in view for its
 # silhouette. A closer view of the torso gives a T-shirt more pixels.
-UPPER_GARMENT_SEARCHES = (
-    ("jacket", 1.0, {"open jacket": "jacket", "unbuttoned shirt": None, "t-shirt": None,
-                     "tank top": None, "bare chest": None, "pants": None}),
-    ("shirt", .70, {"jacket": None, "t-shirt": "shirt", "tank top": "shirt", "bare chest": None}),
-)
+OPEN_JACKET = {"open jacket": "jacket", "unbuttoned shirt": None, "t-shirt": None,
+               "tank top": None, "bare chest": None, "pants": None}
+TORSO_TOP = {"jacket": None, "t-shirt": "shirt", "tank top": "shirt", "bare chest": None}
+SHIRT_SUPPORT_THRESHOLD = .40
 PERSON_THRESHOLD = .45
 CLOTHES = {"jacket", "shirt", "pants", "skirt", "one-piece", "vest", "coat", "sweater", "cape", "cardigan", "armour", "outfit"}
 
@@ -123,6 +123,7 @@ class Detection:
     term: str
     score: float
     box: tuple[int, int, int, int]
+    torso_score: float | None = None
 
 
 class Detector:
@@ -184,18 +185,54 @@ class Detector:
         return found
 
 
-def load_gallery(path, expected):
+def load_gallery_views(path, expected):
     import numpy as np
 
     with np.load(BytesIO(checked_bytes(path, expected)), allow_pickle=False) as bank:
         kits, vectors, allowed, slots = (bank[k] for k in ("kits", "vectors", "allowed", "slot_names"))
+        fronts = bank["jacket_fronts"] if "jacket_fronts" in bank.files else None
     if (kits.ndim != 1 or kits.dtype.kind != "U" or not len(kits) or "" in kits or len(set(kits)) != len(kits)
-            or vectors.shape != (len(kits), 768) or vectors.dtype != np.float32
-            or not np.allclose(np.linalg.norm(vectors, axis=1), 1, atol=1e-4)
             or slots.ndim != 1 or slots.dtype.kind != "U" or slots.tolist() != list(LABELS)
             or allowed.shape != (len(kits), len(slots)) or allowed.dtype != np.bool_):
         raise ValueError("Invalid public MODA gallery")
-    return kits, vectors, {name: np.flatnonzero(column) for name, column in zip(slots, allowed.T, strict=True)}
+    pools = {name: np.flatnonzero(column) for name, column in zip(slots, allowed.T, strict=True)}
+    validate_vectors(vectors, len(kits))
+    if fronts is not None:
+        validate_vectors(fronts, len(pools["jacket"]))
+    return (kits, vectors, pools), fronts
+
+
+def load_gallery(path, expected):
+    gallery, _ = load_gallery_views(path, expected)
+    return gallery
+
+
+def jacket_front(image, *, reference):
+    # Catalogue renders often have outstretched sleeves and transparent margins.
+    # The wearer crop usually has the arms closer to the torso.
+    if "A" in image.getbands() and (bounds := image.getchannel("A").getbbox()):
+        image = image.crop(bounds)
+    inset = min(round(image.width / (3 if reference else 6)), (image.width-1)//2)
+    return image.crop((inset, 0, image.width-inset, image.height))
+
+
+def rank_crop(crop, query, vectors, jacket_fronts, encode):
+    import numpy as np
+
+    scores = vectors @ query
+    order = np.argsort(-scores, kind="stable")
+    if jacket_fronts is not None and len(order) > 1:
+        front, = encode([jacket_front(crop, reference=False)])
+        if not np.isclose(np.linalg.norm(front), 1, atol=1e-4):
+            raise ValueError("Invalid MODA jacket front vector")
+        shortlist = order[:64]
+        detail = jacket_fronts[shortlist] @ front
+        # Compare distances from each view's best match. Stable ties keep the
+        # whole-jacket winner first while either view can contribute alternatives.
+        best = scores[shortlist[0]]
+        scores[shortlist] = np.maximum(scores[shortlist], best + (detail - detail.max()))
+        order[:len(shortlist)] = shortlist[np.argsort(-scores[shortlist], kind="stable")]
+    return order, scores
 
 
 def area(box):
@@ -231,6 +268,29 @@ def select_garments(pieces, candidates, active_slots):
         pieces[hit.slot] = hit
 
 
+def centered_hits(view, detector, terms, threshold):
+    return [hit for hit in detector.detect(view, terms, threshold)
+            if hit.box[0] <= view.width / 2 <= hit.box[2]]
+
+
+def corroborated_shirt(subject, detector, torso, torso_hits, pieces):
+    # Compare in the shared field of view. A shirt can extend below the torso crop.
+    full = centered_hits(subject, detector, TORSO_TOP, SHIRT_SUPPORT_THRESHOLD)
+    for hit in sorted(full, key=lambda row: (-row.score, row.box)):
+        left, top, right, bottom = hit.box
+        visible = (left, top, right, min(bottom, torso.height))
+        if visible[3] <= top:
+            continue
+        supporting = [h.score for h in torso_hits if box_overlap(visible, h.box) >= .75]
+        if not supporting:
+            continue
+        if any(p.slot in CLOTHES and p.slot != "one-piece" and box_overlap(hit.box, p.box) > .88
+               for p in pieces.values()):
+            continue
+        return Detection(hit.slot, hit.term, hit.score, hit.box, torso_score=max(supporting))
+    return None
+
+
 def garment_boxes(subject, detector, active_slots):
     candidates = []
     for threshold, group in PROMPTS:
@@ -240,20 +300,22 @@ def garment_boxes(subject, detector, active_slots):
     select_garments(pieces, candidates, active_slots)
 
     fallback = []
-    for slot, height_fraction, terms in UPPER_GARMENT_SEARCHES:
-        if slot not in active_slots or slot in pieces:
-            continue
-        height = max(1, round(subject.height * height_fraction))
-        view = subject if height == subject.height else subject.crop((0, 0, subject.width, height))
-        for hit in detector.detect(view, terms, .45):
-            # A neighbouring wearer's top can appear at the edge of this crop.
-            if hit.box[0] <= subject.width / 2 <= hit.box[2]:
-                fallback.append(hit)
+    if "jacket" in active_slots and "jacket" not in pieces:
+        fallback.extend(centered_hits(subject, detector, OPEN_JACKET, .45))
+    torso_hits = []
+    if "shirt" in active_slots and "shirt" not in pieces:
+        torso = subject.crop((0, 0, subject.width, max(1, round(subject.height * .70))))
+        torso_hits = centered_hits(torso, detector, TORSO_TOP, SHIRT_SUPPORT_THRESHOLD)
+        fallback.extend(hit for hit in torso_hits if hit.score >= .45)
     select_garments(pieces, fallback, active_slots)
+    if torso_hits and "shirt" not in pieces and torso.height < subject.height:
+        shirt = corroborated_shirt(subject, detector, torso, torso_hits, pieces)
+        if shirt is not None:
+            pieces["shirt"] = shirt
     return list(pieces.values())
 
 
-def match_people(image, detector, gallery, encode):
+def match_people(image, detector, gallery, encode, jacket_fronts=None):
     import numpy as np
 
     kits, vectors, pools = gallery
@@ -265,27 +327,39 @@ def match_people(image, detector, gallery, encode):
         regions, rankings = [], {}
         for start in range(0, len(detections), 16):
             batch = detections[start:start+16]
-            queries = encode([subject.crop(hit.box) for hit in batch])
+            crops = [subject.crop(hit.box) for hit in batch]
+            queries = encode(crops)
             if not np.allclose(np.linalg.norm(queries, axis=1), 1, atol=1e-4):
                 raise ValueError("Invalid MODA query vector")
-            for hit, query in zip(batch, queries, strict=True):
+            for hit, crop, query in zip(batch, crops, queries, strict=True):
                 eligible = pools[hit.slot]
-                similarities = vectors[eligible] @ query
-                order = np.argsort(-similarities, kind="stable")
+                fronts = jacket_fronts if hit.slot == "jacket" else None
+                order, similarities = rank_crop(crop, query, vectors[eligible], fronts, encode)
+                fused = fronts is not None and len(eligible) > 1
                 ordered = kits[eligible[order]].tolist()
                 scores = similarities[order[:5]].tolist()
                 region_id = f"{hit.slot}-0"
                 box = tuple(v + origin for v, origin in zip(hit.box, person_box[:2]*2, strict=True))
                 regions.append(dict(id=region_id, slot=hit.slot, box=normalized(box, image.size), kits=ordered[:3],
                                     evidence=dict(scores=dict(zip(ordered[:3], scores[:3], strict=True)),
-                                                  grounding=hit.score, layer=None, fusion=False,
+                                                  grounding=hit.score, layer=None, fusion=fused,
                                                   body_y=(hit.box[1]+hit.box[3]) / (2*subject.height),
                                                   body_area=area(box)/area(person_box))))
                 rankings[region_id] = dict(slot=hit.slot, source_slot=hit.slot, detector_term=hit.term,
                                            detector_score=hit.score, box_px=box, person_box_px=person_box,
                                            image_size=image.size, search_wardrobe="both", character="",
                                            ordered_kits=ordered, top_scores=scores, ranker="MODA-Fashion-Vision",
-                                           score_recipe="RGB crop cosine")
+                                           score_recipe="whole and front cosine, relative to each shortlist maximum"
+                                           if fused else "RGB crop cosine")
+                if hit.torso_score is not None:
+                    rankings[region_id]["torso_grounding"] = hit.torso_score
+        # A close-up can make a tee look like a jumpsuit. If both detections
+        # describe the same pixels, compare the best wardrobe match in each slot.
+        shirt, suit = rankings.get("shirt-0"), rankings.get("one-piece-0")
+        if (shirt and "torso_grounding" in shirt and suit and box_overlap(shirt["box_px"], suit["box_px"]) > .88):
+            loser = "one-piece-0" if shirt["top_scores"][0] > suit["top_scores"][0] else "shirt-0"
+            del rankings[loser]
+            regions = [region for region in regions if region["id"] != loser]
         people.append(dict(character="", box=normalized(person_box, image.size), regions=regions, rankings=rankings))
     return people
 
@@ -297,7 +371,7 @@ def run(args):
     for supplied in (args.gallery_sha256, args.catalogue_sha256, args.release_id):
         if not re.fullmatch("[0-9a-f]{64}", supplied):
             raise ValueError("Expected a SHA-256 release or artifact identity")
-    gallery = load_gallery(args.gallery, args.gallery_sha256)
+    gallery, jacket_fronts = load_gallery_views(args.gallery, args.gallery_sha256)
     torch.set_num_threads(4)
     detector = Detector(args.models)
     encode, retrieval = load_moda(args.models)
@@ -308,7 +382,7 @@ def run(args):
         stream.seek(0)
         with Image.open(stream) as original:
             image = ImageOps.exif_transpose(original).convert("RGB")
-    people = match_people(image, detector, gallery, encode)
+    people = match_people(image, detector, gallery, encode, jacket_fronts)
     result = dict(input=dict(input_sha256=input_sha256, rgb_sha256=sha256(image.tobytes()).hexdigest(),
                              oriented_size=image.size), people=people,
                   bundle=dict(wardrobe_release=args.release_id, catalogue_sha256=args.catalogue_sha256,

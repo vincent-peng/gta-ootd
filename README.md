@@ -48,6 +48,8 @@ uv run --locked gta-ootd scan .work/studio/wardrobe .work/studio/empty.png .work
 
 Substitute a local screenshot you have permission to process and a wardrobe that contains the pictured clothing. Each detected wearer has garment regions, boxes and ranked item IDs. Box coordinates range from zero to one on the EXIF-oriented image. Small details, overlapping clothes and similar colours can yield a wrong suggestion. An absent item can still have a close neighbour. Let the player choose an item or leave it unresolved.
 
+For jackets, Pip first compares the whole garment against every eligible reference. It also compares jacket fronts for up to 64 of the closest items. A close front match can enter the three suggestions, with the whole-jacket winner first. For a faint shirt detection, Pip checks whether the full wearer and a closer torso view agree on its location.
+
 ## Bring your own wardrobe
 
 Use two SQLite tables in `catalogue.sqlite`. Each row in `items(internal_id, name)` gives an item an eight-character lowercase hexadecimal ID and a display name. Each row in `item_slots(internal_id, slot)` assigns it to a garment slot. For example, the demo pairs `cafe4101` with `jacket`. You can assign an item to more than one slot. Every item indexed for matching needs at least one assignment. Run `uv run --locked gta-ootd lookup --help` to see the supported slots.

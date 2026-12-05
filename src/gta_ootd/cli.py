@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from . import builder, gallery, matcher
 from .models import MODA_REVISION, PUBLIC_DETECTOR_REPO, PUBLIC_DETECTOR_REVISION, MODA_REPO
@@ -38,6 +39,28 @@ def lookup(args, release, catalogue):
     print(json.dumps({"slot": args.slot, "candidates": candidates, "gallery": release.release_id}, indent=2))
 
 
+def scan_summary(args, catalogue):
+    args.output.mkdir(parents=True, exist_ok=True)
+    published_report = args.output / "public-match.json"
+    with TemporaryDirectory(dir=args.output) as scan_directory:
+        scan_args = argparse.Namespace(**vars(args))
+        scan_args.output = Path(scan_directory)
+        matcher.run(scan_args)
+        scan_report = scan_args.output / published_report.name
+        with scan_report.open(encoding="utf-8") as stream:
+            detected_people = json.load(stream)["people"]
+        people = []
+        for person in detected_people:
+            regions = []
+            for region in person["regions"]:
+                candidates = [{"id": kit, "name": catalogue.items[kit]} for kit in region["kits"][:3]]
+                regions.append({"slot": region["slot"], "box": region["box"], "candidates": candidates})
+            people.append({"box": person["box"], "regions": regions})
+        summary = json.dumps({"schema_version": 1, "gallery": args.release_id, "people": people})
+        scan_report.replace(published_report)
+    print(summary)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--models", type=Path, default=Path(".work/models"), help="Directory for the pinned model files")
@@ -56,6 +79,8 @@ def main():
     scan.add_argument("bundle", type=Path)
     scan.add_argument("image", type=Path)
     scan.add_argument("output", type=Path)
+    scan.add_argument("--summary-json", action="store_true",
+                      help="Print wearer and garment boxes and up to three named candidates per region as JSON")
     args = cli.parse_args()
     try:
         if args.command == "fetch-models":
@@ -81,6 +106,9 @@ def main():
         args.catalogue_sha256 = release.catalogue_sha256
         args.gallery_sha256 = release.gallery_sha256
         args.check = False
+        if args.summary_json:
+            scan_summary(args, snapshot[1])
+            return
         matcher.run(args)
         print(args.output / "public-match.json")
     except (OSError, ValueError) as error:

@@ -79,13 +79,25 @@ python "$PIP_ENGINE_DIR/examples/studio.py" .work/studio
 gta-ootd build .work/studio/wardrobe .work/studio/references
 ```
 
-Start `codex` or `claude` in that directory from the same shell. Paste this prompt into either client. For explicit invocation, prefix it with `$gta-ootd` in Codex or `/gta-ootd` in Claude Code.
+Run `codex` or `claude` in that directory from the same shell. In Codex, paste this prompt.
 
 ```text
 Use the gta-ootd skill. Look up .work/studio/jacket-crop.png in the jacket slot of .work/studio/wardrobe.
 Then scan .work/studio/empty.png against the same wardrobe and save the report in .work/blank-scan.
 Give me the top jacket ID and name, and the number of wearers in the scan.
 ```
+
+In Claude Code, paste this block as one message. The slash command loads the shared skill.
+
+````text
+/gta-ootd
+Run these two commands with the Bash tool from the wardrobe project. From the lookup JSON, report the top jacket ID and name. From the scan JSON, report the number of wearers.
+
+```sh
+gta-ootd lookup .work/studio/wardrobe jacket .work/studio/jacket-crop.png
+gta-ootd scan --summary-json .work/studio/wardrobe .work/studio/empty.png .work/blank-scan
+```
+````
 
 Expect `cafe4101`, **Teal Studio Jacket**, and zero wearers. The blank scan saves its full report in `.work/blank-scan/public-match.json`. For your own outfit, substitute your built wardrobe and screenshot paths.
 

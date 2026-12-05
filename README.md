@@ -62,32 +62,34 @@ For jackets, Pip first compares the whole garment against every eligible referen
 
 ## Use Pip in Codex or Claude Code
 
-Both clients use the same [gta-ootd skill](skills/gta-ootd/SKILL.md). Start in the Pip checkout after completing **Install and check**, including the model download. The installer needs Node.js 22.20 or newer. These commands create a separate wardrobe project and install the skill from the same GitHub commit as your engine. [Skills CLI](https://github.com/vercel-labs/skills/blob/v1.10.1/docs/commands.md)
+Start in the Pip checkout after completing **Install and check**, including the model download. The installer needs Node.js 22.20 or newer. These commands create a fresh wardrobe project, link it to your existing model files and install the same skill for both clients from your engine's GitHub commit. [Shared skill](skills/gta-ootd/SKILL.md) · [Skills CLI](https://github.com/vercel-labs/skills/blob/v1.10.1/docs/commands.md)
 
 ```sh
-export PIP_ENGINE_DIR="$(pwd -P)"
-export PIP_MODELS="$PIP_ENGINE_DIR/.work/models"
+PIP_ENGINE_DIR="$(pwd -P)"
+export PATH="$PIP_ENGINE_DIR/.venv/bin:$PATH"
 PIP_SKILL_COMMIT="$(git rev-parse HEAD)"
 git init -q ../pip-wardrobe-demo
 cd ../pip-wardrobe-demo
 printf '.work/\n' >> .git/info/exclude
+mkdir -p .work
+ln -s "$PIP_ENGINE_DIR/.work/models" .work/models
 npx --yes skills@1.10.1 add "vincent-peng/gta-ootd@$PIP_SKILL_COMMIT" \
   --skill gta-ootd --agent claude-code codex --yes
-"$PIP_ENGINE_DIR/.venv/bin/python" "$PIP_ENGINE_DIR/examples/studio.py" .work/studio
-"$PIP_ENGINE_DIR/.venv/bin/gta-ootd" --models "$PIP_MODELS" build .work/studio/wardrobe .work/studio/references
+python "$PIP_ENGINE_DIR/examples/studio.py" .work/studio
+gta-ootd build .work/studio/wardrobe .work/studio/references
 ```
 
 Start `codex` or `claude` in that directory from the same shell. Paste this prompt into either client. For explicit invocation, prefix it with `$gta-ootd` in Codex or `/gta-ootd` in Claude Code.
 
 ```text
-Match the jacket crop at .work/studio/jacket-crop.png against .work/studio/wardrobe.
-Then scan .work/studio/empty.png against the same wardrobe.
+Use the gta-ootd skill. Look up .work/studio/jacket-crop.png in the jacket slot of .work/studio/wardrobe.
+Then scan .work/studio/empty.png against the same wardrobe and save the report in .work/blank-scan.
 Give me the top jacket ID and name, and the number of wearers in the scan.
 ```
 
-Expect `cafe4101`, **Teal Studio Jacket**, and zero wearers. For your own outfit, substitute your built wardrobe and screenshot paths. Each scan writes a full `public-match.json` in its output directory. The agent can answer from the summary.
+Expect `cafe4101`, **Teal Studio Jacket**, and zero wearers. The blank scan saves its full report in `.work/blank-scan/public-match.json`. For your own outfit, substitute your built wardrobe and screenshot paths.
 
-To repeat the skill install in a new clone of your wardrobe project, commit `skills-lock.json` and run this from the project root. Set `PIP_ENGINE_DIR` and `PIP_MODELS` to the configured local paths on each machine.
+To repeat the skill install in a new clone of your wardrobe project, commit `skills-lock.json` and run this from the project root. On each machine, put the configured engine on `PATH` and make its model files available at `.work/models`.
 
 ```sh
 npx --yes skills@1.10.1 install --frozen-lockfile --agent claude-code codex

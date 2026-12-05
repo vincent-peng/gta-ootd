@@ -7,6 +7,8 @@ name = "gta-ootd"
 version = "0.1.0.dev0"
 description = "Match visible clothing against a local reference wardrobe"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "LICENSES/CC0-1.0.txt"]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "numpy==2.5.5",
@@ -42,4 +44,5 @@ only-include = [
     "src/gta_ootd/models.py", "src/gta_ootd/slots.py",
     "examples/studio.py", "tests/test_matcher.py", "tests/test_catalogue.py",
     "pyproject.toml", "README.md", "MODELS.md", "uv.lock",
+    "LICENSE", "LICENSES/CC0-1.0.txt",
 ]

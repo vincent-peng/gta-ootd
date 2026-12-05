@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 """Make three fictional reference jackets, a separate crop, and a blank scan control."""
 import argparse
 from hashlib import sha256
@@ -50,12 +51,21 @@ def make(root):
             db.execute("INSERT INTO items VALUES(?,?)", (kit, name))
             db.execute("INSERT INTO item_slots VALUES(?,?)", (kit, "jacket"))
     catalogue_digest = sha256(catalogue.read_bytes()).hexdigest()
-    statement = b"Fictional item names and geometric reference drawings authored in examples/studio.py for this demonstration."
+    statement = (
+        "The fictional Teal, Coral and Ochre Studio Jackets were drawn for the "
+        "gta-ootd example in examples/studio.py. Vincent Peng dedicates the "
+        "original designs, their three reference PNGs, jacket-crop.png, "
+        "empty.png and the items and item_slots rows for cafe4101, cafe4102 and "
+        "cafe4103 to the public under CC0 1.0 Universal.\n"
+        "These materials may be displayed, adapted and used to build and share "
+        "matching galleries, including commercially. Attribution is optional.\n"
+        "https://creativecommons.org/publicdomain/zero/1.0/\n"
+    ).encode("utf-8")
     evidence_digest = sha256(statement).hexdigest()
     (bundle / "public-display-evidence.txt").write_bytes(statement)
     (refs / "evidence.txt").write_bytes(statement)
     review = dict(catalogue_sha256=catalogue_digest, evidence_sha256=evidence_digest,
-                  reviewed_by="Studio example", reviewed_on="2026-12-04")
+                  reviewed_by="Vincent Peng", reviewed_on="2026-12-05")
     store_json(bundle / "release.json", {"schema": 1, "outputs": {"catalogue.sqlite": catalogue_digest},
                "public_display": dict(review, scope="public-display", sources=["Studio example"])})
     references = []

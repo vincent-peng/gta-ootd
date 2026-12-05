@@ -54,7 +54,7 @@ Use two SQLite tables in `catalogue.sqlite`. Each row in `items(internal_id, nam
 
 The wardrobe directory also holds a display review in `release.json` and its evidence file. The reference directory holds one image per pictured item, a `review.json` listing the source and image digest for each ID, and the evidence for the intended matching use. The example generator creates both tables and calculates the digests. Supply your own review and evidence for your collection. [Example generator](examples/studio.py)
 
-Build and check each new gallery before using it. Keep reference originals, private evidence and query outputs in operator-controlled storage. The derived gallery needs its own permission before distribution. To use a different model directory, place `--models DIRECTORY` before the subcommand on each invocation. Run `uv run --locked gta-ootd --help` for all commands.
+Build and check each new gallery before using it. The gallery records the digest of the matcher code, so rerun `build` with your reviewed references and then `check` after a matcher change. Keep reference originals, private evidence and query outputs in operator-controlled storage. The derived gallery needs its own permission before distribution. To use a different model directory, place `--models DIRECTORY` before the subcommand on each invocation. Run `uv run --locked gta-ootd --help` for all commands.
 
 ## Licences
 

@@ -3,11 +3,12 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import Mock
 
 import numpy as np
 from PIL import Image
 
-from gta_ootd.matcher import Detection, LABELS, digest, load_gallery, match_people, moda_pixels
+from gta_ootd.matcher import Detection, LABELS, digest, garment_boxes, load_gallery, match_people, moda_pixels
 
 
 class PublicMatcherTests(unittest.TestCase):
@@ -49,6 +50,46 @@ class PublicMatcherTests(unittest.TestCase):
             self.assertEqual(rank["ordered_kits"], expected)
             self.assertEqual(rank["search_wardrobe"], "both")
             self.assertEqual(rank["top_scores"], [1, 0])
+
+    def test_open_jacket_can_surround_an_existing_shirt(self):
+        subject = Image.new("RGB", (60, 100))
+        shirt = Detection("shirt", "tank top", .51, (22, 25, 38, 50))
+        jacket = Detection("jacket", "open jacket", .49, (7, 19, 52, 62))
+        neighbour = Detection("jacket", "open jacket", .70, (0, 10, 14, 63))
+
+        def detect(view, terms, threshold):
+            if terms.get("jeans") == "pants":
+                return [shirt]
+            if "open jacket" in terms:
+                self.assertIs(view, subject)
+                self.assertEqual(threshold, .45)
+                self.assertIsNone(terms["unbuttoned shirt"])
+                return [neighbour, jacket]
+            self.assertNotEqual(terms.get("t-shirt"), "shirt")
+            return []
+
+        self.assertEqual(garment_boxes(subject, Mock(detect=detect), {"shirt", "jacket"}), [shirt, jacket])
+
+    def test_torso_search_uses_wearer_coordinates_and_respects_other_clothing(self):
+        subject = Image.frombytes("L", (40, 100), bytes(range(200)) * 20)
+        box = (5, 19, 37, 58)
+        shirt = Detection("shirt", "t-shirt", .50, box)
+        coat = Detection("coat", "coat", .55, box)
+        for primary in ([], [coat]):
+            with self.subTest(primary=primary):
+                def detect(view, terms, threshold):
+                    self.assertNotIn("open jacket", terms)  # No published jacket pool.
+                    if terms.get("coat") == "coat":
+                        return primary
+                    if terms.get("t-shirt") == "shirt":
+                        self.assertEqual(threshold, .45)
+                        self.assertIsNone(terms["bare chest"])
+                        self.assertEqual(view.size, (40, 70))
+                        self.assertEqual(view.tobytes(), subject.crop((0, 0, 40, 70)).tobytes())
+                        return [shirt]
+                    return []
+
+                self.assertEqual(garment_boxes(subject, Mock(detect=detect), {"shirt", "coat"}), primary or [shirt])
 
     def test_changed_gallery_and_invalid_pool_fail_before_inference(self):
         with TemporaryDirectory() as folder:

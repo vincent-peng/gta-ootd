@@ -42,6 +42,13 @@ PROMPTS = (
            "tattoo": "tattoo", "beard": "facial-hair", "gold teeth": "grillz"}),
     (.56, {"hair": None, "dyed hair": "hair-colour", "beard": "facial-hair", "dyed beard": "facial-hair-colour", "face": None}),
 )
+# An open jacket can frame another top. Keep the whole wearer in view for its
+# silhouette. A closer view of the torso gives a T-shirt more pixels.
+UPPER_GARMENT_SEARCHES = (
+    ("jacket", 1.0, {"open jacket": "jacket", "unbuttoned shirt": None, "t-shirt": None,
+                     "tank top": None, "bare chest": None, "pants": None}),
+    ("shirt", .70, {"jacket": None, "t-shirt": "shirt", "tank top": "shirt", "bare chest": None}),
+)
 PERSON_THRESHOLD = .45
 CLOTHES = {"jacket", "shirt", "pants", "skirt", "one-piece", "vest", "coat", "sweater", "cape", "cardigan", "armour", "outfit"}
 
@@ -213,13 +220,8 @@ def wearers(image, detector):
     return sorted(selected)
 
 
-def garment_boxes(subject, detector, active_slots):
-    candidates = []
-    for threshold, group in PROMPTS:
-        if any(slot in active_slots for slot in group.values()):
-            candidates.extend(detector.detect(subject, group, threshold))
-    # Keep the clearest crop of each piece family on this wearer (including paired shoes).
-    pieces = {}
+def select_garments(pieces, candidates, active_slots):
+    # Keep one crop per slot and suppress nearly identical crops across clothing slots.
     for hit in sorted(candidates, key=lambda row: (-row.score, row.box)):
         if hit.slot in pieces or hit.slot not in active_slots:
             continue
@@ -227,6 +229,27 @@ def garment_boxes(subject, detector, active_slots):
                                       for other in pieces.values()):
             continue
         pieces[hit.slot] = hit
+
+
+def garment_boxes(subject, detector, active_slots):
+    candidates = []
+    for threshold, group in PROMPTS:
+        if any(slot in active_slots for slot in group.values()):
+            candidates.extend(detector.detect(subject, group, threshold))
+    pieces = {}
+    select_garments(pieces, candidates, active_slots)
+
+    fallback = []
+    for slot, height_fraction, terms in UPPER_GARMENT_SEARCHES:
+        if slot not in active_slots or slot in pieces:
+            continue
+        height = max(1, round(subject.height * height_fraction))
+        view = subject if height == subject.height else subject.crop((0, 0, subject.width, height))
+        for hit in detector.detect(view, terms, .45):
+            # A neighbouring wearer's top can appear at the edge of this crop.
+            if hit.box[0] <= subject.width / 2 <= hit.box[2]:
+                fallback.append(hit)
+    select_garments(pieces, fallback, active_slots)
     return list(pieces.values())
 
 

@@ -118,7 +118,7 @@ Build and check each new gallery before using it. The gallery records the digest
 
 ### Update an existing wardrobe
 
-Start with the built Studio wardrobe from the jacket quickstart. From the engine checkout, use the same shell to stage a copy, apply one of the two changes below, then rebuild and verify it. Each run gets a fresh directory so you can keep using the original gallery. [Jacket quickstart](#match-a-jacket)
+Start in the engine checkout with the built Studio wardrobe from the jacket quickstart. The staging block takes the matching review and evidence from the verified release and checks each reference image before copying it. Use the same shell to stage a fresh directory, apply one of the two changes below, then rebuild and verify it. [Jacket quickstart](#match-a-jacket)
 
 ```sh
 studio=.work/studio
@@ -129,7 +129,27 @@ uv run --locked gta-ootd check "$studio/wardrobe" > "$stage/before.txt" &&
   mkdir "$wardrobe" "$refs" &&
   cp "$studio/wardrobe/catalogue.sqlite" "$studio/wardrobe/release.json" \
      "$studio/wardrobe/public-display-evidence.txt" "$wardrobe/" &&
-  cp -R "$studio/references/." "$refs/"
+  uv run --locked python - "$studio" "$stage" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+from examples.studio import store_json
+from gta_ootd.gallery import read_public_file
+
+studio, stage = map(Path, sys.argv[1:])
+bundle, refs = studio / "wardrobe", stage / "references"
+release_id = (stage / "before.txt").read_text().split()[-1]
+review = json.loads(read_public_file(bundle, "public-pip.json", release_id))["review"]
+evidence_sha = review["evidence_sha256"]
+evidence = read_public_file(bundle, f"public-pip-{evidence_sha}.txt", evidence_sha)
+for row in review["references"]:
+    name = row["file"]
+    image = read_public_file(studio / "references", name, row["sha256"])
+    (refs / name).write_bytes(image)
+(refs / "evidence.txt").write_bytes(evidence)
+store_json(refs / "review.json", review)
+PY
 ```
 
 **Option A. Add a jacket.** This draws a plum variation of the Studio artwork and inserts a new ID and slot. For your own item, choose an unused eight-character lowercase hexadecimal ID, enter its name, slot and source, and copy your reviewed PNG to `image` in place of the drawing step.
